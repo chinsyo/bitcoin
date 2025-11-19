@@ -53,6 +53,84 @@
             pointer-events: none;
         }
 
+        /* Scrollable block list container on the right side */
+        #block-chain-container {
+            position: absolute;
+            top: 80px;
+            right: 20px;
+            width: 180px;
+            height: calc(100vh - 100px);
+            overflow-y: auto;
+            overflow-x: hidden;
+            z-index: 12;
+            padding: 0 10px 0 10px;
+        }
+
+        /* Custom scrollbar styling */
+        #block-chain-container::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        #block-chain-container::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.3);
+        }
+
+        #block-chain-container::-webkit-scrollbar-thumb {
+            background: var(--term-dim);
+            border-radius: 3px;
+        }
+
+        #block-chain-container::-webkit-scrollbar-thumb:hover {
+            background: var(--term-green);
+        }
+
+        /* HTML block element styling */
+        .html-block {
+            position: relative;
+            width: 60px;
+            height: 40px;
+            margin: 30px 20px; /* 减少左边距，避免与边缘重叠 */
+            border: 2px solid var(--term-green);
+            background-color: rgba(0, 0, 0, 0.9);
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 0 10px rgba(51, 255, 0, 0.3);
+        }
+
+        .html-block:hover {
+            box-shadow: 0 0 20px rgba(51, 255, 0, 0.6);
+            transform: scale(1.05);
+        }
+
+        .html-block.orphan {
+            border-color: var(--term-red);
+            box-shadow: 0 0 10px rgba(255, 51, 51, 0.3);
+        }
+
+        .html-block.selected {
+            border-color: #ffffff;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.8);
+        }
+
+        .html-block-text {
+            position: absolute;
+            top: 2px;
+            left: 4px;
+            color: var(--term-green);
+            font-family: 'Courier New', monospace;
+            font-size: 9px;
+            line-height: 1.2;
+            pointer-events: none;
+        }
+
+        .html-block.orphan .html-block-text {
+            color: var(--term-red);
+        }
+
+        .html-block.selected .html-block-text {
+            color: #ffffff;
+        }
+
         /* HUD */
         .hud {
             position: absolute;
@@ -156,6 +234,8 @@
         <div id="miner-info-content">点击节点查看详细信息</div>
     </div>
 
+    <div id="block-chain-container"></div>
+
     <canvas id="simCanvas"></canvas>
 </div>
 
@@ -222,15 +302,23 @@ const STATE = {
 function resize() {
     width = window.innerWidth;
     height = window.innerHeight;
-    app.renderer.resize(width, height); 
-    
-    // 重新定位 Miner 的 Anchor
+    app.renderer.resize(width, height);
+
+    // 重新定位 Miner 的 Anchor，确保在可视区域内
     if (STATE.miners.length > 0) {
-        let radius = Math.min(width, height) * 0.35;
+        // 留出右侧区块列表的空间
+        const rightMargin = 250;
+        const effectiveWidth = width - rightMargin;
+        const radius = Math.min(effectiveWidth, height) * 0.35;
         STATE.miners.forEach((m, i) => {
             let angle = (Math.PI * 2 * i) / CONFIG.minerCount;
-            m.anchor.x = width/2 + Math.cos(angle) * radius;
+            // 确保节点在左侧区域
+            m.anchor.x = (width - rightMargin)/2 + Math.cos(angle) * radius;
             m.anchor.y = height/2 + Math.sin(angle) * radius;
+            // 确保坐标不超出左边界
+            if (m.anchor.x < 100) {
+                m.anchor.x = 100 + Math.cos(angle) * radius;
+            }
         });
     }
 }
@@ -300,6 +388,20 @@ function loadStateFromLocalStorage() {
 
         updateTargetHashDisplay();
         updateMinedBtcCounts();
+        updateHtmlBlockList(); // 加载状态后更新HTML区块列表
+
+        // 重新初始化矿工位置（从localStorage加载后）
+        const rightMargin = 250;
+        const effectiveWidth = width - rightMargin;
+        let radius = Math.min(effectiveWidth, height) * 0.35;
+        for(let i=0; i<STATE.miners.length; i++) {
+            let angle = (Math.PI * 2 * i) / CONFIG.minerCount;
+            STATE.miners[i].anchor.x = (width - rightMargin)/2 + Math.cos(angle) * radius;
+            STATE.miners[i].anchor.y = height/2 + Math.sin(angle) * radius;
+            if (STATE.miners[i].anchor.x < 100) {
+                STATE.miners[i].anchor.x = 100 + Math.cos(angle) * radius;
+            }
+        }
 
         return true;
     } catch (e) {
@@ -412,33 +514,14 @@ class Block {
         this.textHeight.position.set(4, 4);
         this.textHash.position.set(4, 20);
         this.graphics.addChild(this.textHeight, this.textHash);
+
+        // 默认隐藏PIXI区块渲染，使用HTML显示
+        this.graphics.visible = false;
     }
 
     draw(x, y, blockW, blockH, isSelected) {
-        this.graphics.position.set(x, y);
-        this.box.clear();
-
-        const color = this.isMainChain ? 0x33ff00 : 0xff3333;
-        const alpha = this.isMainChain ? 1.0 : 0.5;
-
-        // Box
-        this.box.alpha = alpha;
-        this.box.lineStyle(2, color);
-        this.box.beginFill(0x000000); 
-        this.box.drawRect(0, 0, blockW, blockH);
-        this.box.endFill();
-
-        if (this.isMainChain || isSelected) {
-            applyGlow(this.box, 0x33ff00, 1);
-        } else {
-            this.box.filters = [];
-        }
-
-        // Text
-        this.textHeight.text = `#${this.height}`;
-        this.textHash.text = `${this.hash.substring(0,6)}`;
-        this.textHeight.style.fill = color;
-        this.textHash.style.fill = color;
+        // 保持隐藏，使用HTML区块列表
+        this.graphics.visible = false;
     }
 }
 
@@ -525,48 +608,93 @@ class Miner {
     }
 
     draw() {
-        const size = 70;
+        const size = 90; // 增加节点尺寸
         const x = this.pos.x - size/2;
         const y = this.pos.y - size/2;
+
+        // 运动模糊效果 - 绘制残影
+        for (let i = 0; i < 3; i++) {
+            const trailX = x - i * 3;
+            const trailY = y - i * 2;
+            const alpha = 0.3 - i * 0.1;
+
+            this.box.lineStyle(3, 0x33ff00, alpha);
+            this.box.beginFill(0x1a5500, alpha * 0.5);
+            this.box.drawRect(trailX, trailY, size, size);
+            this.box.endFill();
+        }
+
         this.graphics.position.set(x, y);
 
         this.box.clear();
 
-        // Box
-        let strokeColor = 0x1a5500; 
+        // Box - 增加边框粗细和视觉效果
+        let strokeColor = 0x33ff00; // 改为更亮的绿色
+        let fillAlpha = 0.3;
+
         if(this.state === "WINNER") {
-            strokeColor = 0xffffff; 
-            applyGlow(this.box, 0x33ff00, 2);
+            strokeColor = 0xffffff;
+            fillAlpha = 0.5;
+            applyGlow(this.box, 0x33ff00, 3); // 增加发光强度
+        } else if (this.state === "MINING") {
+            strokeColor = 0x33ff00;
+            applyGlow(this.box, 0x33ff00, 1.5); // 挖矿时也有发光
+            fillAlpha = 0.25;
         } else {
              this.box.filters = [];
         }
 
-        this.box.lineStyle(2, strokeColor);
-        
+        this.box.lineStyle(3, strokeColor, 1.0); // 增加边框粗细到3
+
         if(this.state === "MINING") {
-            this.box.beginFill(0x1a5500, 0.2); 
+            this.box.beginFill(0x1a5500, fillAlpha);
+        } else if (this.state === "WINNER") {
+            this.box.beginFill(0x33ff00, fillAlpha);
         }
-        
+
         this.box.drawRect(0, 0, size, size);
         this.box.endFill();
 
-        this.textId.position.set(0, -10);
+        // 添加内部网格线增强科技感
+        if (this.state === "MINING") {
+            this.box.lineStyle(1, 0x33ff00, 0.3);
+            for (let i = 10; i < size; i += 15) {
+                this.box.moveTo(i, 5);
+                this.box.lineTo(i, size - 5);
+                this.box.moveTo(5, i);
+                this.box.lineTo(size - 5, i);
+            }
+        }
+
+        this.textId.position.set(0, -12);
+        this.textId.style.fontSize = 14; // 增加字体大小
 
         let targetHeight = this.miningOnBlock ? this.miningOnBlock.height : 0;
         this.textTarget.text = `TARGET: BLK #${targetHeight}`;
-        this.textTarget.position.set(5, 15);
+        this.textTarget.position.set(8, 18);
+        this.textTarget.style.fontSize = 11;
 
-        let hashStr = this.currentHash.substring(0, 8);
+        // 哈希动画 - 更加明显
+        let hashStr = this.currentHash.substring(0, 12); // 显示更多字符
         let prefix = STATE.targetPrefix;
 
         if (this.currentHash.startsWith(prefix)) {
-            this.textHash.style.fill = 0xffffff; 
-            this.textHash.text = prefix + "...";
+            this.textHash.style.fill = 0xffffff;
+            this.textHash.text = "*** HASH FOUND! ***";
+            this.textHash.style.fontWeight = 'bold';
         } else {
-            this.textHash.style.fill = 0x1a5500; 
-            this.textHash.text = hashStr + "...";
+            this.textHash.style.fill = 0x33ff00;
+            this.textHash.text = hashStr + "... (mining)";
+            this.textHash.style.fontWeight = 'normal';
+            // 添加闪烁效果
+            if (STATE.frameCount % 30 < 15) {
+                this.textHash.alpha = 0.5;
+            } else {
+                this.textHash.alpha = 1.0;
+            }
         }
-        this.textHash.position.set(5, 45);
+        this.textHash.position.set(8, 50);
+        this.textHash.style.fontSize = 10;
     }
 }
 
@@ -603,21 +731,60 @@ class Signal {
     }
 }
 
+// --- AUDIO UTILITIES ---
+function playBlockSound() {
+    // 使用Web Audio API生成提示音
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+    // 创建三个快速上升的音调（比特币挖成功的提示音）
+    const frequencies = [440, 554, 659]; // A4, C#5, E5
+    const duration = 0.1; // 每个音符持续时间
+
+    frequencies.forEach((freq, index) => {
+        setTimeout(() => {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            oscillator.frequency.value = freq;
+            oscillator.type = 'sine';
+
+            gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+            gainNode.gain.linearRampToValueAtTime(0.3, audioContext.currentTime + 0.01);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + duration);
+
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + duration);
+        }, index * 80);
+    });
+}
+
 // --- NETWORK LOGIC (Functions) ---
 
 function init() {
-    resize(); 
+    resize();
     loadStateFromLocalStorage();
 
-    let radius = Math.min(width, height) * 0.35;
-    STATE.miners = []; 
+    // 留出右侧区块列表的空间
+    const rightMargin = 250;
+    const effectiveWidth = width - rightMargin;
+    let radius = Math.min(effectiveWidth, height) * 0.35;
+    STATE.miners = [];
     for(let i=0; i<CONFIG.minerCount; i++) {
         let angle = (Math.PI * 2 * i) / CONFIG.minerCount;
-        let mx = width/2 + Math.cos(angle) * radius;
+        // 确保节点在左侧区域
+        let mx = (width - rightMargin)/2 + Math.cos(angle) * radius;
         let my = height/2 + Math.sin(angle) * radius;
+        // 确保坐标不超出左边界
+        if (mx < 100) {
+            mx = 100 + Math.cos(angle) * radius;
+        }
+
         let node = new Miner("0"+(i+1), mx, my, 2.0 + Math.random()*3);
-        
-        node.miningOnBlock = STATE.chainTip || STATE.genesisBlock; 
+
+        node.miningOnBlock = STATE.chainTip || STATE.genesisBlock;
 
         STATE.miners.push(node);
     }
@@ -643,9 +810,10 @@ function init() {
     updateTargetHashDisplay();
     updateMinedBtcCounts();
     updateUtcTime();
-    
+    updateHtmlBlockList(); // 初始化HTML区块列表
+
     app.ticker.add(loop);
-    app.start(); 
+    app.start();
 }
 
 function updateTargetHashDisplay() {
@@ -687,7 +855,7 @@ function updateUtcTime() {
     document.getElementById('utc-time-display').innerText = utcTimestamp;
 }
 
-function showBlockInfo(block) {
+function showBlockInfo(block, rect) {
     const panel = document.getElementById('block-info-panel');
     const content = document.getElementById('block-info-content');
 
@@ -695,28 +863,49 @@ function showBlockInfo(block) {
 
     let html = `<div class="highlight" style="font-size: 14px; margin-bottom: 10px;">BLOCK #${block.height} INFO</div>`;
     html += `<div>HEIGHT: <span class="highlight">${block.height}</span></div>`;
-    html += `<div>HASH: <span class="highlight" style="font-size: 10px;">${block.hash.substring(0, 16)}...</span></div>`;
+    html += `<div>HASH: <span class="highlight" style="font-size: 9px; word-wrap: break-all;">${block.hash}</span></div>`;
     html += `<div>PARENT: <span class="highlight">${block.parent ? block.parent.height : 'Genesis'}</span></div>`;
     html += `<div>MINER: <span class="highlight">${block.minerId === 'GENESIS' ? 'GENESIS' : 'NODE_' + block.minerId}</span></div>`;
     html += `<div>STATUS: <span class="${block.isMainChain ? 'highlight' : 'orphaned'}">${block.isMainChain ? 'MAIN CHAIN' : 'ORPHAN'}</span></div>`;
-    html += `<div>TIME: <span class="highlight" style="font-size: 10px;">${new Date(block.timestamp).toISOString().split('T')[1].split('.')[0]} UTC</span></div>`;
+    html += `<div>TIME: <span class="highlight" style="font-size: 10px;">${new Date(block.timestamp).toISOString().replace('T', ' ').replace('Z', ' UTC')}</span></div>`;
 
     if (miner && block.signature) {
         html += `<div style="margin-top: 8px;">SIGNATURE:</div>`;
-        html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${block.signature.substring(0, 64)}...</div>`;
+        html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${block.signature}</div>`;
 
         const isValid = miner.verifySignature(block.hash, block.signature);
         html += `<div style="margin-top: 8px;">SIGNATURE VERIFICATION: <span class="${isValid ? 'highlight' : 'orphaned'}">${isValid ? 'VALID ✓' : 'INVALID ✗'}</span></div>`;
         html += `<div>MINER'S PUBLIC KEY:</div>`;
-        html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${miner.publicKey.substring(0, 32)}...</div>`;
+        html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${miner.publicKey}</div>`;
     } else if (block.minerId === 'GENESIS') {
         html += `<div style="margin-top: 8px;">SIGNATURE:</div>`;
-        html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${block.signature ? block.signature.substring(0, 64) : 'N/A'}...</div>`;
+        html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${block.signature || 'N/A'}</div>`;
         html += `<div style="margin-top: 8px;">SIGNATURE VERIFICATION: <span class="highlight">SYSTEM ✓</span></div>`;
     }
 
     content.innerHTML = html;
+
+    // 定位面板到区块附近
+    let panelLeft = rect.right + 10;
+    let panelTop = rect.top;
+
+    // 边界检查
+    if (panelLeft > width - 370) {
+        panelLeft = rect.left - 380;
+    }
+    if (panelLeft < 20) {
+        panelLeft = 20;
+    }
+    if (panelTop < 20) {
+        panelTop = 20;
+    }
+    if (panelTop > height - 250) {
+        panelTop = height - 250;
+    }
+
     panel.style.display = 'block';
+    panel.style.left = panelLeft + 'px';
+    panel.style.top = panelTop + 'px';
     STATE.selectedBlock = block;
 }
 
@@ -736,10 +925,31 @@ function showMinerInfo(miner) {
     html += `<div>STATE: <span class="highlight">${miner.state}</span></div>`;
     html += `<div>POSITION: <span class="highlight">(${Math.round(miner.pos.x)}, ${Math.round(miner.pos.y)})</span></div>`;
     html += `<div>PUBLIC KEY:</div>`;
-    html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${miner.publicKey.substring(0, 32)}...</div>`;
+    html += `<div class="highlight" style="font-size: 8px; word-wrap: break-all;">${miner.publicKey}</div>`;
 
     content.innerHTML = html;
+
+    // 定位面板到节点附近，避免超出边界
+    let panelLeft = miner.pos.x + 80;
+    let panelTop = miner.pos.y - 50;
+
+    // 边界检查
+    if (panelLeft > width - 370) {
+        panelLeft = miner.pos.x - 380;
+    }
+    if (panelLeft < 20) {
+        panelLeft = 20;
+    }
+    if (panelTop < 20) {
+        panelTop = miner.pos.y + 20;
+    }
+    if (panelTop > height - 200) {
+        panelTop = height - 200;
+    }
+
     panel.style.display = 'block';
+    panel.style.left = panelLeft + 'px';
+    panel.style.top = panelTop + 'px';
 }
 
 function hideMinerInfo() {
@@ -759,36 +969,14 @@ function handleCanvasClick(event) {
         if (clickX >= x && clickX <= x + minerSize && clickY >= y && clickY <= y + minerSize) {
             showMinerInfo(m);
             hideBlockInfo();
-            return;
-        }
-    }
-
-    const blockW = 60;
-    const blockH = 40;
-    const gapX = 80;
-    const startY = height - 190;
-    const startX = Math.max(450, width - 100);
-    const tipHeight = STATE.chainTip ? STATE.chainTip.height : 0;
-
-    for (let b of STATE.allBlocks) {
-        let distFromTip = tipHeight - b.height;
-        let x = startX - (distFromTip * gapX);
-        let y = startY;
-
-        if (!b.isMainChain) {
-            let pseudoRandom = parseInt(b.hash.substr(STATE.difficulty, 1), 16);
-            y = startY - 60 - (pseudoRandom % 2) * 50;
-        }
-
-        if (clickX >= x && clickX <= x + blockW && clickY >= y && clickY <= y + blockH) {
-            showBlockInfo(b);
-            hideMinerInfo();
+            updateHtmlBlockList(); // 更新HTML区块选中状态
             return;
         }
     }
 
     hideBlockInfo();
     hideMinerInfo();
+    updateHtmlBlockList(); // 清除HTML区块选中状态
     STATE.utxos.push(new UTXO(clickX, clickY));
 }
 
@@ -820,6 +1008,7 @@ function reorgChain() {
     }
 
     updateMinedBtcCounts();
+    updateHtmlBlockList(); // 更新HTML区块列表
 }
 
 function networkBlockFound(winner) {
@@ -841,11 +1030,13 @@ function networkBlockFound(winner) {
     }
     
     STATE.allBlocks.push(newBlock);
-    
+
     if(isFork) {
         log(`FORK DETECTED AT HEIGHT ${newHeight}!`);
     } else {
         log(`BLOCK <span class='highlight'>#${newHeight}</span> MINED BY NODE_${winner.id}`);
+        // 播放挖矿成功的提示音
+        playBlockSound();
     }
 
     reorgChain();
@@ -896,55 +1087,110 @@ function networkBlockFound(winner) {
     }, 1500);
 }
 
-// --- DRAWING HELPERS (PIXIJS) ---
+// --- HTML BLOCK LIST MANAGEMENT ---
+
+function updateHtmlBlockList() {
+    const container = document.getElementById('block-chain-container');
+    if (!container) return;
+
+    // 清空现有内容
+    container.innerHTML = '';
+
+    // 按高度排序，创世区块在最上面
+    const sortedBlocks = [...STATE.allBlocks].sort((a, b) => a.height - b.height);
+
+    sortedBlocks.forEach(block => {
+        const blockDiv = document.createElement('div');
+        blockDiv.className = 'html-block';
+        blockDiv.dataset.blockHeight = block.height;
+
+        // 添加状态样式
+        if (!block.isMainChain) {
+            blockDiv.classList.add('orphan');
+        }
+        if (STATE.selectedBlock && STATE.selectedBlock.height === block.height) {
+            blockDiv.classList.add('selected');
+        }
+
+        // 添加文本内容
+        const textDiv = document.createElement('div');
+        textDiv.className = 'html-block-text';
+        textDiv.innerHTML = `#${block.height}<br>${block.hash.substring(0, 6)}`;
+        blockDiv.appendChild(textDiv);
+
+        // 添加点击事件
+        blockDiv.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            showBlockInfo(block, rect);
+            hideMinerInfo();
+            updateHtmlBlockList(); // 更新选中状态
+        });
+
+        container.appendChild(blockDiv);
+    });
+
+    // 自动滚动到最新区块（最下面）
+    container.scrollTop = container.scrollHeight;
+}
 
 function drawBlockchain() {
-    blockConnectorContainer.clear(); 
-    
+    blockConnectorContainer.clear();
+
+    // 只绘制连接线，区块通过HTML显示
+    const sortedBlocks = [...STATE.allBlocks].sort((a, b) => a.height - b.height);
+
+    // 计算HTML区块列表的位置以绘制连接线
+    // 注意：HTML区块的实际位置 = width - 200 (容器左边界) + 10 (左内边距) + 20 (左外边距) = width - 170
+    // 区块宽度60px，所以区块中心X = width - 170 + 30 = width - 140
     const blockW = 60;
     const blockH = 40;
-    const gapX = 80;
-    const startY = height - 190;
-    const startX = Math.max(450, width - 100);
-    let tipHeight = STATE.chainTip ? STATE.chainTip.height : 0;
-    
-    STATE.allBlocks.forEach(b => {
-        let distFromTip = tipHeight - b.height;
-        let x = startX - (distFromTip * gapX);
-        let y = startY;
-        
-        if (x < -100) {
-            b.graphics.visible = false;
-            return;
-        }
-        b.graphics.visible = true;
+    const blockCenterX = width - 160; // 区块中心X坐标
+    const startX = blockCenterX - blockW / 2; // 用于计算，区块左上角X
+    const startY = 110; // 顶部位置
+    const gapY = 74; // 垂直间距 = 区块高度40 + 上边距30 + 下边距30
 
-        if (!b.isMainChain) {
-            let pseudoRandom = parseInt(b.hash.substr(STATE.difficulty, 1), 16);
-            y = startY - 60 - (pseudoRandom % 2) * 50;
-        }
-
-        // 1. 绘制连接线
+    // 绘制区块之间的垂直连接线（主要功能）
+    sortedBlocks.forEach((b, index) => {
         if (b.parent) {
-            let pDist = tipHeight - b.parent.height;
-            let px = startX - (pDist * gapX);
-            let py = startY; 
-            if (!b.parent.isMainChain) {
-                let pr = parseInt(b.parent.hash.substr(STATE.difficulty, 1), 16);
-                py = startY - 60 - (pr % 2) * 50;
+            let parentIndex = sortedBlocks.findIndex(block => block.height === b.parent.height);
+            if (parentIndex !== -1) {
+                const x = blockCenterX; // 直接使用区块中心X坐标
+                const y1 = startY + index * gapY + blockH / 2; // 子区块中心Y
+                const y2 = startY + parentIndex * gapY + blockH / 2; // 父区块中心Y
+
+                const color = b.isMainChain ? 0x33ff00 : 0xff3333;
+                const lineWidth = b.isMainChain ? 3 : 1; // 增加主链连线粗细
+
+                // 画连接线：从父区块到子区块（向下）
+                blockConnectorContainer.lineStyle(lineWidth, color, 0.8);
+                blockConnectorContainer.moveTo(x, y2);
+                blockConnectorContainer.lineTo(x, y1);
+
+                // 添加箭头指向：从旧区块指向新区块（在线条中点，方向向下）
+                const arrowSize = 10;
+                const arrowY = (y1 + y2) / 2 + arrowSize; // 箭头在线条中点，不偏移
+
+                blockConnectorContainer.beginFill(color);
+                blockConnectorContainer.drawPolygon([
+                    x - arrowSize/2, arrowY - arrowSize,
+                    x + arrowSize/2, arrowY - arrowSize,
+                    x, arrowY
+                ]);
+                blockConnectorContainer.endFill();
             }
-            
-            const color = b.isMainChain ? 0x33ff00 : 0xff3333;
-            const lineWidth = b.isMainChain ? 2 : 1;
-
-            blockConnectorContainer.lineStyle(lineWidth, color);
-            blockConnectorContainer.moveTo(x + blockW/2, y + blockH/2);
-            blockConnectorContainer.lineTo(px + blockW/2, py + blockH/2);
         }
-
-        // 2. 绘制区块本体
-        b.draw(x, y, blockW, blockH, b === STATE.selectedBlock);
     });
+
+    // 只在最上方区块画一条到中心UTXO池的连线
+    if (sortedBlocks.length > 0) {
+        const topBlockX = blockCenterX; // 使用正确的区块中心X
+        const topBlockY = startY + blockH / 2;
+
+        blockConnectorContainer.lineStyle(2, 0x33ff00, 0.4);
+        blockConnectorContainer.moveTo(topBlockX, topBlockY);
+        blockConnectorContainer.lineTo(width/2, height/2);
+    }
 }
 
 // --- MAIN LOOP (PIXIJS/WebGL Driver) ---
@@ -955,20 +1201,20 @@ function loop() {
     // 1. 绘制 Mesh 和 UTXO 连线
     meshContainer.clear();
     STATE.miners.forEach((m1, i) => {
-        // Miner Mesh
+        // Miner Mesh - 增强视觉效果
         STATE.miners.forEach((m2, j) => {
             if(j > i) {
                 let d = Math.hypot(m1.pos.x - m2.pos.x, m1.pos.y - m2.pos.y);
-                let op = Math.max(0.15, 0.6 - d/1500); 
-                
-                meshContainer.lineStyle(1.5, 0x33ff00, op);
+                let op = Math.max(0.3, 0.8 - d/1000); // 增加不透明度
+
+                meshContainer.lineStyle(2.5, 0x33ff00, op); // 增加线宽
                 meshContainer.moveTo(m1.pos.x, m1.pos.y);
                 meshContainer.lineTo(m2.pos.x, m2.pos.y);
             }
         });
-        
-        // Center Mempool Connection
-        meshContainer.lineStyle(1, 0x33ff00, 0.1);
+
+        // Center Mempool Connection - 增强视觉效果
+        meshContainer.lineStyle(2, 0x33ff00, 0.3); // 增加不透明度和线宽
         meshContainer.moveTo(m1.pos.x, m1.pos.y);
         meshContainer.lineTo(width/2, height/2);
     });

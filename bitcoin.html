@@ -344,7 +344,7 @@ function saveStateToLocalStorage() {
         minerPrivateKeys: STATE.minerPrivateKeys
     };
     localStorage.setItem('bitcoinSimulatorState', JSON.stringify(stateData));
-    log('State saved to localStorage');
+    console.log('State saved to localStorage');
 }
 
 function loadStateFromLocalStorage() {
